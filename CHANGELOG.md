@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - PyInstaller not including all modules from `src/` directory
 - Missing `permissions: contents: write` in GitHub Actions workflow
+- Manual-IP setup confirmation being rejected without an auto-discovery field
+- Main-zone API compatibility for devices that require an explicit output URI
+- External-terminal status compatibility with devices requiring API v1.0
 
 ### Changed
 - GitHub Actions now uses `driver.spec` instead of command-line PyInstaller args
@@ -54,4 +57,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [Unreleased]: https://github.com/yourusername/intg-sony/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/yourusername/intg-sony/releases/tag/v0.1.0
-

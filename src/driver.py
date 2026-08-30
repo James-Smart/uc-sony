@@ -62,10 +62,7 @@ async def poll_device_state(entity_id: str, device: SonyAudioDevice, interval: i
             current_entity = api.configured_entities.get(entity_id)
             if current_entity and current_entity.attributes.get(remote.Attributes.STATE) != new_state:
                 _LOG.info("Device %s state changed externally to %s", entity_id, new_state)
-                api.configured_entities.update_attributes(
-                    entity_id,
-                    {remote.Attributes.STATE: new_state}
-                )
+                api.configured_entities.update_attributes(entity_id, {remote.Attributes.STATE: new_state})
         except Exception as e:
             _LOG.debug("Error polling device %s: %s", entity_id, e)
 
@@ -216,6 +213,11 @@ async def show_device_confirmation(device_info: dict[str, Any]) -> ucapi.SetupAc
     )
 
 
+def is_device_confirmation(input_values: dict[str, Any]) -> bool:
+    """Return whether setup input represents the device confirmation form."""
+    return "device_ip" in input_values
+
+
 async def handle_user_data_response(msg: ucapi.UserDataResponse) -> ucapi.SetupAction:
     """
     Handle user data response during setup.
@@ -228,9 +230,7 @@ async def handle_user_data_response(msg: ucapi.UserDataResponse) -> ucapi.SetupA
     """
     _LOG.info("Received user data response: %s", msg.input_values)
 
-    # Check if this is device confirmation (has both device_ip and discovered_device)
-    # or initial selection (only discovered_device)
-    if "device_ip" in msg.input_values and "discovered_device" in msg.input_values:
+    if is_device_confirmation(msg.input_values):
         # User confirmed device
         ip_address = msg.input_values["device_ip"]
         device_name = msg.input_values.get("device_name", "Sony Audio")
@@ -252,7 +252,7 @@ async def handle_user_data_response(msg: ucapi.UserDataResponse) -> ucapi.SetupA
             info = await device.get_device_info()
             entity_id = f"sony_{info.get('serialNumber', ip_address.replace('.', '_'))}"
 
-            _LOG.info("Creating entity %s for device %s", entity_id, info.get('model'))
+            _LOG.info("Creating entity %s for device %s", entity_id, info.get("model"))
 
             # Create and initialize settings cache
             settings_cache = DeviceSettingsCache(device)
@@ -479,7 +479,7 @@ async def cmd_handler(entity: ucapi.Remote, cmd_id: str, params: dict[str, Any] 
 
                 # Find matching speaker setting in cache
                 speaker_controls = settings_cache.get_available_speaker_controls()
-                for target, title, min_val, max_val, step in speaker_controls:
+                for target, _title, min_val, max_val, step in speaker_controls:
                     # Match target by removing "Level" suffix and comparing uppercase
                     target_name = target.replace("Level", "").replace("level", "").upper()
                     if target_name == speaker_name:
@@ -696,15 +696,15 @@ async def main() -> None:
                 entity = await create_remote_entity(device, device_id, cmd_handler, settings_cache)
                 devices[device_id] = device
                 device_settings_caches[device_id] = settings_cache
-                
+
                 # Get and store complete sources for command handling
                 sources = await discover_all_sources(device)
                 device_sources[device_id] = sources
-                
+
                 # Add to both available and configured entities
                 api.available_entities.add(entity)
                 api.configured_entities.add(entity)
-                
+
                 # Set initial state
                 try:
                     status = await device.get_power_status()
@@ -712,10 +712,10 @@ async def main() -> None:
                     api.configured_entities.update_attributes(device_id, {remote.Attributes.STATE: state})
                 except Exception as e:
                     _LOG.warning("Could not get initial state for %s: %s", device_id, e)
-                
+
                 # Start state polling task
                 polling_tasks[device_id] = asyncio.create_task(poll_device_state(device_id, device))
-                
+
                 _LOG.info("Restored device %s from configuration", device_id)
             else:
                 _LOG.warning("Could not reconnect to device %s at %s", device_id, ip_address)
@@ -735,7 +735,7 @@ if __name__ == "__main__":
         # Cancel polling tasks
         for task in polling_tasks.values():
             task.cancel()
-        
+
         # Clean up device connections
         for device in devices.values():
             try:

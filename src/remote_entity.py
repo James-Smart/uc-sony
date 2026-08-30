@@ -136,7 +136,7 @@ def create_simple_commands(sources: list[dict[str, Any]], settings_cache: Device
 
     # Dynamic speaker level commands
     speaker_controls = settings_cache.get_available_speaker_controls()
-    for target, title, min_val, max_val, step in speaker_controls:
+    for target, title, _min_val, _max_val, _step in speaker_controls:
         # Create friendly name by removing "Level" suffix
         base_name = target.replace("Level", "").replace("level", "")
         # Convert camelCase to UPPER_SNAKE_CASE
@@ -146,11 +146,13 @@ def create_simple_commands(sources: list[dict[str, Any]], settings_cache: Device
 
     # Dynamic zone commands
     for zone in settings_cache.zones:
-        commands.extend([
-            f"ZONE{zone}_VOLUME_UP",
-            f"ZONE{zone}_VOLUME_DOWN",
-            f"ZONE{zone}_MUTE_TOGGLE",
-        ])
+        commands.extend(
+            [
+                f"ZONE{zone}_VOLUME_UP",
+                f"ZONE{zone}_VOLUME_DOWN",
+                f"ZONE{zone}_MUTE_TOGGLE",
+            ]
+        )
         if zone > 1:  # Only non-main zones can be activated/deactivated
             commands.extend([f"ZONE{zone}_ACTIVATE", f"ZONE{zone}_DEACTIVATE"])
         _LOG.debug("Added zone %d commands", zone)
@@ -447,7 +449,7 @@ def create_ui_pages(
         col = 0
 
         # Dynamically add speaker level controls
-        for target, title, min_val, max_val, step in speaker_controls:
+        for target, title, _min_val, _max_val, _step in speaker_controls:
             # Create friendly command name
             base_name = target.replace("Level", "").replace("level", "")
             base_cmd = f"SPEAKER_{base_name.upper()}"
