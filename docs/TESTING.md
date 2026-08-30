@@ -1,5 +1,13 @@
 # Testing Guide
 
+## Unit tests
+
+Run the control-profile regression tests with the standard-library test runner:
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -v
+```
+
 ## Test Results
 
 ### Module Import Tests ✓
@@ -208,4 +216,3 @@ uv run python driver.py
 4. Add integration to Unfolded Circle Remote
 5. Test all functions with physical remote
 6. Document any device-specific quirks or limitations
-

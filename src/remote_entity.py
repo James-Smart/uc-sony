@@ -16,6 +16,17 @@ from sony_client import SonyAudioDevice
 
 _LOG = logging.getLogger(__name__)
 
+CONTROL_PROFILE_ADVANCED = "advanced"
+CONTROL_PROFILE_BASIC = "basic"
+CONTROL_PROFILES = {CONTROL_PROFILE_ADVANCED, CONTROL_PROFILE_BASIC}
+
+
+def normalize_control_profile(control_profile: str | None) -> str:
+    """Return a supported control profile, defaulting to advanced."""
+    if control_profile in CONTROL_PROFILES:
+        return control_profile
+    return CONTROL_PROFILE_ADVANCED
+
 
 def parse_source_uri(source_uri: str) -> dict[str, str]:
     """
@@ -96,13 +107,18 @@ async def discover_all_sources(device: SonyAudioDevice) -> list[dict[str, Any]]:
     return sources
 
 
-def create_simple_commands(sources: list[dict[str, Any]], settings_cache: DeviceSettingsCache) -> list[str]:
+def create_simple_commands(
+    sources: list[dict[str, Any]],
+    settings_cache: DeviceSettingsCache,
+    control_profile: str = CONTROL_PROFILE_ADVANCED,
+) -> list[str]:
     """
     Create list of simple commands for remote entity (dynamically generated).
 
     Args:
         sources: List of input sources from get_source_list()
         settings_cache: Device settings cache with discovered capabilities
+        control_profile: Advanced (all capabilities) or basic controls
 
     Returns:
         List of command strings based on device capabilities
@@ -119,41 +135,45 @@ def create_simple_commands(sources: list[dict[str, Any]], settings_cache: Device
         "MUTE_TOGGLE",
     ]
 
-    # Dynamic sound field commands
-    sound_field_values = settings_cache.get_available_sound_field_values()
-    for value, title in sound_field_values:
-        cmd = f"SOUND_FIELD_{value.upper()}"
-        commands.append(cmd)
-        _LOG.debug("Added sound field command: %s (%s)", cmd, title)
-
-    # Dynamic boolean/enum settings (360SSM, DSD Native, Pure Direct, Calibration, Dimmer, HDMI)
-    boolean_settings = settings_cache.get_available_boolean_settings()
-    for target, title, values in boolean_settings:
-        for value in values:
-            cmd = f"SOUND_{target.upper()}_{value.upper()}"
+    control_profile = normalize_control_profile(control_profile)
+    if control_profile == CONTROL_PROFILE_ADVANCED:
+        # Dynamic sound field commands
+        sound_field_values = settings_cache.get_available_sound_field_values()
+        for value, title in sound_field_values:
+            cmd = f"SOUND_FIELD_{value.upper()}"
             commands.append(cmd)
-            _LOG.debug("Added sound setting command: %s", cmd)
+            _LOG.debug("Added sound field command: %s (%s)", cmd, title)
 
-    # Dynamic speaker level commands
-    speaker_controls = settings_cache.get_available_speaker_controls()
-    for target, title, min_val, max_val, step in speaker_controls:
-        # Create friendly name by removing "Level" suffix
-        base_name = target.replace("Level", "").replace("level", "")
-        # Convert camelCase to UPPER_SNAKE_CASE
-        base_cmd = f"SPEAKER_{base_name.upper()}"
-        commands.extend([f"{base_cmd}_UP", f"{base_cmd}_DOWN"])
-        _LOG.debug("Added speaker commands: %s_UP/DOWN (%s)", base_cmd, title)
+        # Dynamic boolean/enum settings (360SSM, DSD Native, Pure Direct, Calibration, Dimmer, HDMI)
+        boolean_settings = settings_cache.get_available_boolean_settings()
+        for target, title, values in boolean_settings:
+            for value in values:
+                cmd = f"SOUND_{target.upper()}_{value.upper()}"
+                commands.append(cmd)
+                _LOG.debug("Added sound setting command: %s", cmd)
 
-    # Dynamic zone commands
-    for zone in settings_cache.zones:
-        commands.extend([
-            f"ZONE{zone}_VOLUME_UP",
-            f"ZONE{zone}_VOLUME_DOWN",
-            f"ZONE{zone}_MUTE_TOGGLE",
-        ])
-        if zone > 1:  # Only non-main zones can be activated/deactivated
-            commands.extend([f"ZONE{zone}_ACTIVATE", f"ZONE{zone}_DEACTIVATE"])
-        _LOG.debug("Added zone %d commands", zone)
+        # Dynamic speaker level commands
+        speaker_controls = settings_cache.get_available_speaker_controls()
+        for target, title, _min_val, _max_val, _step in speaker_controls:
+            # Create friendly name by removing "Level" suffix
+            base_name = target.replace("Level", "").replace("level", "")
+            # Convert camelCase to UPPER_SNAKE_CASE
+            base_cmd = f"SPEAKER_{base_name.upper()}"
+            commands.extend([f"{base_cmd}_UP", f"{base_cmd}_DOWN"])
+            _LOG.debug("Added speaker commands: %s_UP/DOWN (%s)", base_cmd, title)
+
+        # Dynamic zone commands
+        for zone in settings_cache.zones:
+            commands.extend(
+                [
+                    f"ZONE{zone}_VOLUME_UP",
+                    f"ZONE{zone}_VOLUME_DOWN",
+                    f"ZONE{zone}_MUTE_TOGGLE",
+                ]
+            )
+            if zone > 1:  # Only non-main zones can be activated/deactivated
+                commands.extend([f"ZONE{zone}_ACTIVATE", f"ZONE{zone}_DEACTIVATE"])
+            _LOG.debug("Added zone %d commands", zone)
 
     # Add input commands dynamically
     for source in sources:
@@ -186,14 +206,14 @@ def create_simple_commands(sources: list[dict[str, Any]], settings_cache: Device
             command_name = input_name.upper().replace("-", "_").replace(" ", "_")
             commands.append(f"INPUT_{command_name}")
 
-    # Add settings refresh command
-    commands.append("REFRESH_SETTINGS")
+    if control_profile == CONTROL_PROFILE_ADVANCED:
+        commands.append("REFRESH_SETTINGS")
 
     _LOG.info("Generated %d total commands from device capabilities", len(commands))
     return commands
 
 
-def create_button_mappings(sources: list[dict[str, Any]]) -> list[Any]:
+def create_button_mappings(sources: list[dict[str, Any]], control_profile: str = CONTROL_PROFILE_ADVANCED) -> list[Any]:
     """
     Create button mappings for physical remote buttons.
 
@@ -208,6 +228,7 @@ def create_button_mappings(sources: list[dict[str, Any]]) -> list[Any]:
 
     Args:
         sources: List of input sources for input cycling
+        control_profile: Advanced (all mappings) or basic controls
 
     Returns:
         List of button mapping configurations
@@ -220,6 +241,9 @@ def create_button_mappings(sources: list[dict[str, Any]]) -> list[Any]:
         create_btn_mapping(Buttons.VOLUME_DOWN, "VOLUME_DOWN"),
         create_btn_mapping(Buttons.MUTE, "MUTE_TOGGLE"),
     ]
+
+    if normalize_control_profile(control_profile) == CONTROL_PROFILE_BASIC:
+        return mappings
 
     # === Input Selection with Channel Buttons ===
     # Channel up/down to cycle through inputs
@@ -281,7 +305,10 @@ def create_button_mappings(sources: list[dict[str, Any]]) -> list[Any]:
 
 
 def create_ui_pages(
-    sources: list[dict[str, Any]], device_name: str, settings_cache: DeviceSettingsCache
+    sources: list[dict[str, Any]],
+    device_name: str,
+    settings_cache: DeviceSettingsCache,
+    control_profile: str = CONTROL_PROFILE_ADVANCED,
 ) -> list[UiPage]:
     """
     Create UI pages for remote entity (dynamically generated).
@@ -290,6 +317,7 @@ def create_ui_pages(
         sources: List of input sources from get_source_list()
         device_name: Name of the device
         settings_cache: Device settings cache with discovered capabilities
+        control_profile: Advanced (all pages) or basic controls
 
     Returns:
         List of UI page objects based on device capabilities
@@ -385,6 +413,9 @@ def create_ui_pages(
 
         pages.append(inputs_page)
 
+    if normalize_control_profile(control_profile) == CONTROL_PROFILE_BASIC:
+        return pages
+
     # Sound Settings page (only if device supports sound settings)
     if settings_cache.sound_settings:
         sound_page = UiPage("sound", "Sound")
@@ -447,7 +478,7 @@ def create_ui_pages(
         col = 0
 
         # Dynamically add speaker level controls
-        for target, title, min_val, max_val, step in speaker_controls:
+        for target, title, _min_val, _max_val, _step in speaker_controls:
             # Create friendly command name
             base_name = target.replace("Level", "").replace("level", "")
             base_cmd = f"SPEAKER_{base_name.upper()}"
@@ -527,7 +558,11 @@ def create_ui_pages(
 
 
 async def create_remote_entity(
-    device: SonyAudioDevice, entity_id: str, cmd_handler, settings_cache: DeviceSettingsCache
+    device: SonyAudioDevice,
+    entity_id: str,
+    cmd_handler,
+    settings_cache: DeviceSettingsCache,
+    control_profile: str = CONTROL_PROFILE_ADVANCED,
 ) -> ucapi.Remote:
     """
     Create a remote entity for a Sony Audio device.
@@ -537,6 +572,7 @@ async def create_remote_entity(
         entity_id: Entity identifier
         cmd_handler: Command handler function
         settings_cache: Device settings cache with discovered capabilities
+        control_profile: Advanced (all capabilities) or basic controls
 
     Returns:
         Remote entity instance
@@ -554,14 +590,14 @@ async def create_remote_entity(
             _LOG.info("  [%d] %s → %s", idx + 1, source.get("title", "N/A"), source.get("source", "N/A"))
 
         # Create simple commands list dynamically from device capabilities
-        simple_commands = create_simple_commands(sources, settings_cache)
+        simple_commands = create_simple_commands(sources, settings_cache, control_profile)
         _LOG.info("Created %d simple commands", len(simple_commands))
 
         # Create button mappings with input sources
-        button_mapping = create_button_mappings(sources)
+        button_mapping = create_button_mappings(sources, control_profile)
 
         # Create UI pages dynamically from device capabilities
-        ui_pages = create_ui_pages(sources, device_name, settings_cache)
+        ui_pages = create_ui_pages(sources, device_name, settings_cache, control_profile)
 
         # Create remote entity
         entity = ucapi.Remote(

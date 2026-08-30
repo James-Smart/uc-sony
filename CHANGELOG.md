@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Optional Basic control profile for power, volume, mute, and inputs
 - PyInstaller spec file for proper module inclusion
 - Local build script (`build.sh`) for testing
 - Local packaging script (`package.sh`) for distribution
@@ -54,4 +55,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [Unreleased]: https://github.com/yourusername/intg-sony/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/yourusername/intg-sony/releases/tag/v0.1.0
-

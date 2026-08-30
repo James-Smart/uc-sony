@@ -46,6 +46,12 @@ This integration enables full control of Sony audio devices (soundbars, AV recei
   - Main Controls: Power, Volume, Mute
   - Input Selection: Grid view of all inputs
 
+### Control Profiles
+- **Advanced (default)**: Exposes all discovered sound, speaker, zone, system, and input controls
+- **Basic**: Exposes power, volume, mute, and inputs only; physical channel, navigation, home, and back buttons remain available for other entities
+
+The profile is selected when confirming the device and is stored per device. Reconfigure the integration to change it. Existing configurations without a stored profile continue to use Advanced.
+
 ### Technical Features
 - Async/await architecture for responsive control
 - Robust error handling and recovery

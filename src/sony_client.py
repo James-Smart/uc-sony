@@ -360,12 +360,7 @@ class SonyAudioDevice:
         Returns:
             List of terminal status dictionaries
         """
-        result = await self._call(
-            "avContent",
-            "getCurrentExternalTerminalsStatus",
-            [{"output": output}],
-            "1.2"
-        )
+        result = await self._call("avContent", "getCurrentExternalTerminalsStatus", [{"output": output}], "1.2")
         return result["result"][0]
 
     async def set_active_terminal(self, uri: str, active: bool) -> None:
