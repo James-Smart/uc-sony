@@ -21,7 +21,14 @@ from ucapi import remote
 
 from config import save_device_config
 from discovery import discover_sony_devices, verify_device
-from remote_entity import create_remote_entity, discover_all_sources, get_input_uri_from_command
+from remote_entity import (
+    CONTROL_PROFILE_ADVANCED,
+    CONTROL_PROFILE_BASIC,
+    create_remote_entity,
+    discover_all_sources,
+    get_input_uri_from_command,
+    normalize_control_profile,
+)
 from settings_cache import DeviceSettingsCache
 from sony_client import SonyApiError, SonyAudioDevice
 
@@ -62,10 +69,7 @@ async def poll_device_state(entity_id: str, device: SonyAudioDevice, interval: i
             current_entity = api.configured_entities.get(entity_id)
             if current_entity and current_entity.attributes.get(remote.Attributes.STATE) != new_state:
                 _LOG.info("Device %s state changed externally to %s", entity_id, new_state)
-                api.configured_entities.update_attributes(
-                    entity_id,
-                    {remote.Attributes.STATE: new_state}
-                )
+                api.configured_entities.update_attributes(entity_id, {remote.Attributes.STATE: new_state})
         except Exception as e:
             _LOG.debug("Error polling device %s: %s", entity_id, e)
 
@@ -212,6 +216,25 @@ async def show_device_confirmation(device_info: dict[str, Any]) -> ucapi.SetupAc
                 "label": {"en": "Device Name (optional)"},
                 "field": {"text": {"value": device_info.get("model", "Sony Audio")}},
             },
+            {
+                "id": "control_profile",
+                "label": {"en": "Control Profile"},
+                "field": {
+                    "dropdown": {
+                        "value": CONTROL_PROFILE_ADVANCED,
+                        "items": [
+                            {
+                                "id": CONTROL_PROFILE_ADVANCED,
+                                "label": {"en": "Advanced — all discovered controls"},
+                            },
+                            {
+                                "id": CONTROL_PROFILE_BASIC,
+                                "label": {"en": "Basic — power, volume, mute, and inputs"},
+                            },
+                        ],
+                    }
+                },
+            },
         ],
     )
 
@@ -228,14 +251,18 @@ async def handle_user_data_response(msg: ucapi.UserDataResponse) -> ucapi.SetupA
     """
     _LOG.info("Received user data response: %s", msg.input_values)
 
-    # Check if this is device confirmation (has both device_ip and discovered_device)
-    # or initial selection (only discovered_device)
-    if "device_ip" in msg.input_values and "discovered_device" in msg.input_values:
+    if "device_ip" in msg.input_values:
         # User confirmed device
         ip_address = msg.input_values["device_ip"]
         device_name = msg.input_values.get("device_name", "Sony Audio")
+        control_profile = normalize_control_profile(msg.input_values.get("control_profile"))
 
-        _LOG.info("Confirming device setup: IP=%s, Name=%s", ip_address, device_name)
+        _LOG.info(
+            "Confirming device setup: IP=%s, Name=%s, Profile=%s",
+            ip_address,
+            device_name,
+            control_profile,
+        )
 
         # Create device and entity
         device = None
@@ -252,7 +279,7 @@ async def handle_user_data_response(msg: ucapi.UserDataResponse) -> ucapi.SetupA
             info = await device.get_device_info()
             entity_id = f"sony_{info.get('serialNumber', ip_address.replace('.', '_'))}"
 
-            _LOG.info("Creating entity %s for device %s", entity_id, info.get('model'))
+            _LOG.info("Creating entity %s for device %s", entity_id, info.get("model"))
 
             # Create and initialize settings cache
             settings_cache = DeviceSettingsCache(device)
@@ -260,7 +287,13 @@ async def handle_user_data_response(msg: ucapi.UserDataResponse) -> ucapi.SetupA
             _LOG.info("Initialized settings cache for %s", entity_id)
 
             # Create remote entity with settings cache
-            entity = await create_remote_entity(device, entity_id, cmd_handler, settings_cache)
+            entity = await create_remote_entity(
+                device,
+                entity_id,
+                cmd_handler,
+                settings_cache,
+                control_profile,
+            )
 
             # Store device and cache
             devices[entity_id] = device
@@ -291,6 +324,7 @@ async def handle_user_data_response(msg: ucapi.UserDataResponse) -> ucapi.SetupA
                     "name": device_name,
                     "model": info.get("model", "Unknown"),
                     "serial": info.get("serialNumber", ""),
+                    "control_profile": control_profile,
                 },
             )
 
@@ -479,7 +513,7 @@ async def cmd_handler(entity: ucapi.Remote, cmd_id: str, params: dict[str, Any] 
 
                 # Find matching speaker setting in cache
                 speaker_controls = settings_cache.get_available_speaker_controls()
-                for target, title, min_val, max_val, step in speaker_controls:
+                for target, _title, min_val, max_val, step in speaker_controls:
                     # Match target by removing "Level" suffix and comparing uppercase
                     target_name = target.replace("Level", "").replace("level", "").upper()
                     if target_name == speaker_name:
@@ -684,6 +718,7 @@ async def main() -> None:
     for device_id, config in configured.items():
         try:
             ip_address = config["ip"]
+            control_profile = normalize_control_profile(config.get("control_profile"))
             device = SonyAudioDevice(ip_address)
 
             if await device.connect():
@@ -693,18 +728,24 @@ async def main() -> None:
                 _LOG.info("Initialized settings cache for %s", device_id)
 
                 # Create remote entity with settings cache
-                entity = await create_remote_entity(device, device_id, cmd_handler, settings_cache)
+                entity = await create_remote_entity(
+                    device,
+                    device_id,
+                    cmd_handler,
+                    settings_cache,
+                    control_profile,
+                )
                 devices[device_id] = device
                 device_settings_caches[device_id] = settings_cache
-                
+
                 # Get and store complete sources for command handling
                 sources = await discover_all_sources(device)
                 device_sources[device_id] = sources
-                
+
                 # Add to both available and configured entities
                 api.available_entities.add(entity)
                 api.configured_entities.add(entity)
-                
+
                 # Set initial state
                 try:
                     status = await device.get_power_status()
@@ -712,10 +753,10 @@ async def main() -> None:
                     api.configured_entities.update_attributes(device_id, {remote.Attributes.STATE: state})
                 except Exception as e:
                     _LOG.warning("Could not get initial state for %s: %s", device_id, e)
-                
+
                 # Start state polling task
                 polling_tasks[device_id] = asyncio.create_task(poll_device_state(device_id, device))
-                
+
                 _LOG.info("Restored device %s from configuration", device_id)
             else:
                 _LOG.warning("Could not reconnect to device %s at %s", device_id, ip_address)
@@ -735,7 +776,7 @@ if __name__ == "__main__":
         # Cancel polling tasks
         for task in polling_tasks.values():
             task.cancel()
-        
+
         # Clean up device connections
         for device in devices.values():
             try:

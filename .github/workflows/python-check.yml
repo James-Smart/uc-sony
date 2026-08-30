@@ -39,6 +39,10 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
           if [ -f test-requirements.txt ]; then pip install -r test-requirements.txt; fi
 
+      - name: Run unit tests
+        run: |
+          python -m unittest discover -s tests -v
+
       - name: Analyzing the code with pylint
         run: |
           python -m pylint src
@@ -54,4 +58,3 @@ jobs:
       - name: Check code formatting with black
         run: |
           python -m black src --check --diff --verbose --line-length 120
-
