@@ -5,11 +5,15 @@ Async wrapper for Sony Audio Control API supporting TA-AN1000 and similar device
 """
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import aiohttp
 
 _LOG = logging.getLogger(__name__)
+
+MAIN_ZONE_OUTPUT = "extOutput:zone?zone=1"
+COMPATIBILITY_ERROR_CODES = {3, 12, 14, "3", "12", "14"}
 
 
 class SonyAudioDevice:
@@ -28,6 +32,7 @@ class SonyAudioDevice:
         self.base_url = f"http://{ip_address}:{port}/sony"
         self._session: aiohttp.ClientSession | None = None
         self._device_info: dict[str, Any] | None = None
+        self._main_outputs: dict[tuple[str, str], str] = {}
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
         """Ensure HTTP session exists."""
@@ -112,6 +117,36 @@ class SonyAudioDevice:
             _LOG.error("Failed to connect to device at %s: %s", self.ip_address, e)
             return False
 
+    async def _call_with_main_output(
+        self,
+        service: str,
+        method: str,
+        params_factory: Callable[[str], list[dict[str, Any]]],
+        version: str,
+    ) -> dict[str, Any]:
+        """Call an API method while preserving legacy blank-output behavior.
+
+        Some Sony devices accept an omitted or blank output for the main zone,
+        while others (including HT-A9) require ``extOutput:zone?zone=1``. Try
+        the legacy form first and cache the compatible form per method.
+        """
+        cache_key = (service, method)
+        if cache_key in self._main_outputs:
+            return await self._call(service, method, params_factory(self._main_outputs[cache_key]), version)
+
+        try:
+            result = await self._call(service, method, params_factory(""), version)
+            self._main_outputs[cache_key] = ""
+            return result
+        except SonyApiError as error:
+            if error.code not in COMPATIBILITY_ERROR_CODES:
+                raise
+
+        _LOG.info("Using explicit Sony main-zone output for %s", self.ip_address)
+        result = await self._call(service, method, params_factory(MAIN_ZONE_OUTPUT), version)
+        self._main_outputs[cache_key] = MAIN_ZONE_OUTPUT
+        return result
+
     # System Service Methods
 
     async def get_device_info(self) -> dict[str, Any]:
@@ -171,10 +206,14 @@ class SonyAudioDevice:
             List of volume info dictionaries
         """
         if zone:
-            params = [{"output": zone}]
+            result = await self._call("audio", "getVolumeInformation", [{"output": zone}], "1.1")
         else:
-            params = [{}]
-        result = await self._call("audio", "getVolumeInformation", params, "1.1")
+            result = await self._call_with_main_output(
+                "audio",
+                "getVolumeInformation",
+                lambda output: [{"output": output}] if output else [{}],
+                "1.1",
+            )
         return result["result"][0]
 
     async def set_volume(self, volume: int | str, zone: str = "") -> None:
@@ -185,8 +224,20 @@ class SonyAudioDevice:
             volume: Absolute level (e.g., 25) or relative ("+1", "-2")
             zone: Zone identifier (default "" for main zone)
         """
-        params = [{"output": zone, "volume": str(volume)}]
-        await self._call("audio", "setAudioVolume", params, "1.1")
+        if zone:
+            await self._call(
+                "audio",
+                "setAudioVolume",
+                [{"output": zone, "volume": str(volume)}],
+                "1.1",
+            )
+        else:
+            await self._call_with_main_output(
+                "audio",
+                "setAudioVolume",
+                lambda output: [{"output": output, "volume": str(volume)}],
+                "1.1",
+            )
 
     async def set_mute(self, mute: bool, zone: str = "") -> None:
         """
@@ -197,8 +248,20 @@ class SonyAudioDevice:
             zone: Zone identifier (default "" for main zone)
         """
         mute_str = "on" if mute else "off"
-        params = [{"output": zone, "mute": mute_str}]
-        await self._call("audio", "setAudioMute", params, "1.1")
+        if zone:
+            await self._call(
+                "audio",
+                "setAudioMute",
+                [{"output": zone, "mute": mute_str}],
+                "1.1",
+            )
+        else:
+            await self._call_with_main_output(
+                "audio",
+                "setAudioMute",
+                lambda output: [{"output": output, "mute": mute_str}],
+                "1.1",
+            )
 
     async def get_sound_settings(self, target: str = "", output: str = "") -> list[dict[str, Any]]:
         """
@@ -221,10 +284,20 @@ class SonyAudioDevice:
             - dimmer (Bright, Dark, Off)
             - hdmiOutput (HDMI A, A+B, B, Off)
         """
-        params = [{"target": target}]
         if output:
-            params[0]["output"] = output
-        result = await self._call("audio", "getSoundSettings", params, "1.1")
+            result = await self._call(
+                "audio",
+                "getSoundSettings",
+                [{"target": target, "output": output}],
+                "1.1",
+            )
+        else:
+            result = await self._call_with_main_output(
+                "audio",
+                "getSoundSettings",
+                lambda main_output: [{"target": target, **({"output": main_output} if main_output else {})}],
+                "1.1",
+            )
         return result["result"][0]
 
     async def set_sound_setting(self, target: str, value: str, output: str = "") -> None:
@@ -242,10 +315,26 @@ class SonyAudioDevice:
             - set_sound_setting("pureDirect", "on")
             - set_sound_setting("calibrationType", "fullFlat")
         """
-        params = [{"settings": [{"target": target, "value": value}]}]
+        settings = [{"target": target, "value": value}]
         if output:
-            params[0]["output"] = output
-        await self._call("audio", "setSoundSettings", params, "1.1")
+            await self._call(
+                "audio",
+                "setSoundSettings",
+                [{"settings": settings, "output": output}],
+                "1.1",
+            )
+        else:
+            await self._call_with_main_output(
+                "audio",
+                "setSoundSettings",
+                lambda main_output: [
+                    {
+                        "settings": settings,
+                        **({"output": main_output} if main_output else {}),
+                    }
+                ],
+                "1.1",
+            )
 
     async def get_speaker_settings(self, target: str = "") -> list[dict[str, Any]]:
         """
@@ -333,10 +422,14 @@ class SonyAudioDevice:
             List of content info dictionaries
         """
         if zone:
-            params = [{"output": zone}]
+            result = await self._call("avContent", "getPlayingContentInfo", [{"output": zone}], "1.2")
         else:
-            params = [{}]
-        result = await self._call("avContent", "getPlayingContentInfo", params, "1.2")
+            result = await self._call_with_main_output(
+                "avContent",
+                "getPlayingContentInfo",
+                lambda output: [{"output": output}] if output else [{}],
+                "1.2",
+            )
         return result["result"][0]
 
     async def switch_input(self, uri: str, zone: str = "") -> None:
@@ -347,8 +440,20 @@ class SonyAudioDevice:
             uri: Input source URI (e.g., "extInput:hdmi?port=1")
             zone: Zone identifier (default "" for main zone)
         """
-        params = [{"output": zone, "uri": uri}]
-        await self._call("avContent", "setPlayContent", params, "1.2")
+        if zone:
+            await self._call(
+                "avContent",
+                "setPlayContent",
+                [{"output": zone, "uri": uri}],
+                "1.2",
+            )
+        else:
+            await self._call_with_main_output(
+                "avContent",
+                "setPlayContent",
+                lambda output: [{"output": output, "uri": uri}],
+                "1.2",
+            )
 
     async def get_external_terminals_status(self, output: str = "") -> list[dict[str, Any]]:
         """
@@ -360,12 +465,18 @@ class SonyAudioDevice:
         Returns:
             List of terminal status dictionaries
         """
-        result = await self._call(
-            "avContent",
-            "getCurrentExternalTerminalsStatus",
-            [{"output": output}],
-            "1.2"
-        )
+        try:
+            result = await self._call(
+                "avContent",
+                "getCurrentExternalTerminalsStatus",
+                [{"output": output}],
+                "1.2",
+            )
+        except SonyApiError as error:
+            if error.code not in COMPATIBILITY_ERROR_CODES:
+                raise
+            params = [{"output": output}] if output else []
+            result = await self._call("avContent", "getCurrentExternalTerminalsStatus", params, "1.0")
         return result["result"][0]
 
     async def set_active_terminal(self, uri: str, active: bool) -> None:

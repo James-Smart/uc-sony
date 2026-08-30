@@ -12,6 +12,7 @@ This integration enables full control of Sony audio devices (soundbars, AV recei
 ## Supported Devices
 
 - **Sony TA-AN1000** Soundbar (fully tested)
+- **Sony HT-A9** Home Theater System (tested with firmware 001.812)
 - Other Sony Audio devices with Audio Control API support:
   - AV Receivers (STR-series)
   - Soundbars (HT-series)

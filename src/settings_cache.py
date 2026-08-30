@@ -223,4 +223,3 @@ class DeviceSettingsCache:
         valid_values = [c.get("value") for c in candidates]
 
         return value in valid_values
-
